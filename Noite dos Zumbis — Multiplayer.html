@@ -1597,16 +1597,21 @@ function updatePlayers(others,dt){
     const pr=p.presence;seen.add(p.peer);
     let v=pview.get(p.peer);const col=okColor(pr.c),lk=normLook(pr.lk,okName(pr.n)),key=col+'|'+lookKey(lk);
     if(!v||v.key!==key){if(v){scene.remove(v.c.g);v.label.remove();}
-      v={col,key,c:makePlayerChar(col,okName(pr.n),lk),label:makeLabel('',col),x:num(pr.x),z:num(pr.z),ry:num(pr.ry),phase:0,lastShot:undefined};
+      v={col,key,c:makePlayerChar(col,okName(pr.n),lk),label:makeLabel('',col),x:num(pr.x),z:num(pr.z),ry:num(pr.ry),phase:0, gait:0, y:clamp(num(pr.y),0,3),lastShot:undefined};
       pview.set(p.peer,v);}
     v.label.textContent=okName(pr.n);
-    const tx=clX(num(pr.x)),tz=clZ(num(pr.z)),k=Math.min(1,dt*12);
-    const ox=v.x,oz=v.z;v.x+=(tx-v.x)*k;v.z+=(tz-v.z)*k;v.ry=lerpAng(v.ry,num(pr.ry),Math.min(1,dt*14));
-    const moving=Math.hypot(v.x-ox,v.z-oz)/Math.max(dt,1e-4)>.3;
-    v.phase+=dt*10;
-    const dead=!!pr.d;
-    v.c.g.position.set(v.x,dead?.25:Math.max(clamp(num(pr.y),0,3),sillLift(v.x,v.z)),v.z);v.c.g.rotation.y=v.ry;v.c.g.rotation.x=dead?-Math.PI/2:0;
-    animHuman(v.c,v.phase,moving&&!dead?1:0,0);
+    const tx=clX(num(pr.x)),tz=clZ(num(pr.z)),k=1-Math.exp(-12*dt);
+    const ox=v.x,oz=v.z, snap=Math.hypot(tx-ox,tz-oz)>8;
+    v.x=snap?tx:ox+(tx-ox)*k;v.z=snap?tz:oz+(tz-oz)*k;
+    v.ry=lerpAng(v.ry,num(pr.ry),1-Math.exp(-14*dt));
+    const distance=snap?0:Math.hypot(v.x-ox,v.z-oz),speed=distance/Math.max(dt,1e-4);
+    const dead=!!pr.d, seated=Array.isArray(pr.car)||Array.isArray(pr.ride);
+    const targetY=clamp(num(pr.y),0,3);v.y=snap?targetY:v.y+(targetY-v.y)*(1-Math.exp(-18*dt));
+    const gaitTarget=dead||seated||targetY>.15?0:clamp((speed-.12)/3.5,0,1);
+    v.gait+=(gaitTarget-v.gait)*(1-Math.exp(-12*dt));
+    if(!dead&&!seated&&targetY<=.15)v.phase=(v.phase+Math.min(distance,8*dt)*9/4.6)%(Math.PI*2);
+    v.c.g.position.set(v.x,dead?.25:Math.max(v.y,sillLift(v.x,v.z)),v.z);v.c.g.rotation.y=v.ry;v.c.g.rotation.x=dead?-Math.PI/2:0;
+    animHuman(v.c,v.phase,dead||seated?0:v.gait,0);
     const wpo=WORDER[num(pr.wp)|0]||'pistol';setGun(v.c,wpo,pr.du===1);setArmor(v.c,clamp(num(pr.ar)|0,0,5));
     if(pr.sw!==undefined){if(v.lastSw!==undefined&&pr.sw!==v.lastSw){v.swingT=1;if(Math.hypot(v.x-me.x,v.z-me.z)<25)sfx('whoosh');}v.lastSw=pr.sw;}
     v.swingT=Math.max(0,(v.swingT||0)-dt*3.2);if(WEAPONS[wpo].melee)applySwing(v.c,v.swingT);
