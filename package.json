@@ -1,0 +1,12 @@
+{
+  "name": "noite-dos-zumbis",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "start": "node server.js",
+    "check": "node --check server.js && node --check room-client.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}
