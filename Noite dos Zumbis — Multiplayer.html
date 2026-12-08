@@ -269,6 +269,7 @@
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="/room-client.js"></script>
 <script>
 (function(){
 "use strict";
@@ -585,7 +586,7 @@ const BAG_SLOTS=10,STACK=5;
 
 // ---------- cena 3D ----------
 const renderer=new THREE.WebGLRenderer({antialias:true});
-renderer.setPixelRatio(Math.min(2,window.devicePixelRatio||1));
+renderer.setPixelRatio(Math.min(1.5,window.devicePixelRatio||1));
 renderer.setSize(innerWidth,innerHeight);
 renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;
 $('view').appendChild(renderer.domElement);
@@ -1383,16 +1384,17 @@ let carReq=null,ceSeq=0,ceMsg=null,hornOn=false,carEnterT=0;
 let seenE=null,seenW=null,seenSt=null;
 const zview=new Map(),pview=new Map(),pendingLoot=new Map();
 
-const roomP=(window.claude&&typeof window.claude.use==='function')?window.claude.use('room').catch(()=>null):Promise.resolve(null);
+const roomP=window.zombieRoom?Promise.resolve(window.zombieRoom):(window.claude&&typeof window.claude.use==='function')?window.claude.use('room').catch(()=>null):Promise.resolve(null);
 let connState='solo',connErr='',connectT=0,connTries=0,presErr='';
-const FATAL=['not_permitted','not_granted','revoked','capability_disabled','capability_removed'];
+const FATAL=['not_permitted','not_granted','revoked','capability_disabled','capability_removed','room_full','invalid_room','origin'];
 async function connectRoom(){
-  if(rm||connState==='conectando')return;
+  if(rm||connState==='conectando'||(!inLobby&&!playing))return;
   connState='conectando';connErr='';
   try{
     room=room||await roomP;
     if(!room){connState='indisponivel';return;}
     const r=await room.join('z-'+roomCode);
+    if(!inLobby&&!playing){r.leave();connState='solo';return;}
     rm=r;online=true;connected=r.connected();connectT=Date.now();seenE=null;wasHost=false;connState='online';connTries=0;
     r.onConnection(c=>{connected=c;},e=>lostRoom(e));
     r.onPeers(()=>{},e=>lostRoom(e));
@@ -2383,7 +2385,7 @@ function leaveLobby(){
 function connStatusText(nOthers){
   if(online)return (connected?'🟢 Conectado':'🟡 Reconectando…')+' · sala "'+roomCode+'"'+(nOthers!=null?' · '+(nOthers+1)+' na sala':'')+(presErr?' · ⚠️ erro ao enviar dados ('+presErr+')':'');
   if(connState==='conectando')return '🟡 Conectando à sala "'+roomCode+'"…';
-  if(connState==='indisponivel')return '⚪ Sem salas online aqui (modo solo). Abra o jogo pelo link do claude.ai, logado na sua conta.';
+  if(connState==='indisponivel')return '⚪ Sem salas online aqui (modo solo). Inicie o servidor Node.js e abra o endereço HTTP do jogo.';
   if(connState==='erro'&&FATAL.includes(connErr))return '🔴 Sem permissão para entrar ('+connErr+'). O dono do jogo precisa te convidar em Compartilhar.';
   if(connState==='erro')return '🔴 Falha ao conectar ('+connErr+') — tentando de novo…';
   return '⚪ Modo solo';
@@ -2442,6 +2444,8 @@ function startGame(){
 }
 $('lbReady').onclick=()=>{ready=!ready;buildOptions();updateLobbyUI();sfx('pick');};
 $('lbBack').onclick=()=>leaveLobby();
+const invite=document.createElement('button');invite.type='button';invite.textContent='COPIAR LINK DE CONVITE';invite.style.cssText='margin:8px;padding:10px;cursor:pointer';$('lbBack').after(invite);invite.onclick=async()=>{const u=new URL(location.href);u.searchParams.set('sala',roomCode);try{await navigator.clipboard.writeText(u.href);toast('Link copiado!');}catch{window.prompt('Copie o link:',u.href);}};
+const invitedRoom=new URLSearchParams(location.search).get('sala');if(invitedRoom)$('code').value=invitedRoom;else if(window.zombieRoom)$('code').value=Array.from(crypto.getRandomValues(new Uint8Array(12)),n=>n.toString(16).padStart(2,'0')).join('');
 $('lbReconn').onclick=()=>{connTries=0;if(connState!=='conectando'){connState='solo';connectRoom();}};
 try{const saved=localStorage.getItem('zumbi-nome');if(saved)$('nm').value=saved;}catch(e){}
 
@@ -2534,6 +2538,10 @@ let lastRaf=0;
 function rafLoop(now){requestAnimationFrame(rafLoop);lastRaf=performance.now();frame(now);}
 setInterval(()=>{const n=performance.now();if(n-lastRaf>250)frame(n);},100);
 let hitStopT=0;
+let perfStart=0,perfFrames=0,perfFps=0,perfRatio=Math.min(1.5,window.devicePixelRatio||1),perfLow=0,perfHigh=0;
+const perfPanel=document.createElement('div');perfPanel.style.cssText='display:none;position:fixed;bottom:10px;left:10px;z-index:99;background:#000b;color:white;padding:8px;font:12px monospace;pointer-events:none';document.body.appendChild(perfPanel);
+addEventListener('keydown',e=>{if(e.code==='F8'&&!e.repeat){e.preventDefault();perfPanel.style.display=perfPanel.style.display==='none'?'block':'none';}});
+function updatePerf(now){if(!perfStart){perfStart=now;return;}perfFrames++;if(now-perfStart<2000)return;perfFps=perfFrames*1000/(now-perfStart);perfFrames=0;perfStart=now;perfLow=perfFps<40?perfLow+1:0;perfHigh=perfFps>57?perfHigh+1:0;let next=perfRatio;if(perfLow>=2){next=Math.max(.75,perfRatio-.15);perfLow=0;}if(perfHigh>=5){next=Math.min(1.5,devicePixelRatio||1,perfRatio+.1);perfHigh=0;}if(next!==perfRatio){perfRatio=next;renderer.setPixelRatio(next);}perfPanel.textContent='FPS '+perfFps.toFixed(1)+' | resolução '+perfRatio.toFixed(2)+' | draw calls '+renderer.info.render.calls+' | jogadores '+(lastOthers.length+1);}
 function frame(now){
   let dt=Math.min(.1,(now-last)/1000);last=now;if(dt<=0)return;
   if(hitStopT>0){hitStopT-=dt;dt*=.07;} // "congelada" de impacto
@@ -2752,7 +2760,7 @@ function frame(now){
   if(camMode===1){meLabel.style.display='none';}else placeLabel(meLabel,me.x,2.25,me.z);
   $('hurt').style.opacity=Math.min(1,me.hurtT*2.2+(me.hp<30&&!me.dead?.35:0));
   hudT+=dt;if(hudT>.1){hudT=0;updateHud(curH,others);}
-  if(!hiddenTab)renderer.render(scene,cam);
+  if(!hiddenTab){renderer.render(scene,cam);updatePerf(now);}
 }
 function updatePrompt(){
   const pEl=$('prompt'),btn=$('actBtn');
@@ -2891,7 +2899,7 @@ function updateHud(h,others){
     const waiting=rm?rm.peers().filter(p=>!p.sameTab&&p.presence&&p.presence.lob===1).length:0;if(waiting)st+=' · '+waiting+' na sala de espera';
     if(presErr)st+=' · ⚠️ erro ao enviar dados ('+presErr+')';}
   else if(connState==='conectando')st='🟡 Conectando à sala "'+roomCode+'"…';
-  else if(connState==='indisponivel')st='⚪ Modo solo: este lugar não oferece salas online. Abra o jogo pelo link (claude.ai/artifact/…) com sua conta logada.';
+  else if(connState==='indisponivel')st='⚪ Modo solo: este lugar não oferece salas online. Inicie o servidor Node.js e abra o endereço HTTP do jogo.';
   else if(connState==='erro'&&FATAL.includes(connErr))st='🔴 Sem permissão para entrar na sala ('+connErr+'). O dono do jogo precisa compartilhar com você por convite.';
   else if(connState==='erro')st='🔴 Falha ao conectar ('+connErr+') — tentando de novo…';
   else st='⚪ Modo solo';
